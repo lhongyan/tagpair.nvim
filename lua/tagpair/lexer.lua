@@ -21,23 +21,44 @@ local function pos_to_rowcol(offsets, off0)
   return lo - 1, off0 - offsets[lo]
 end
 
-local function blank_span(text, s, e)
-  return text:sub(1, s - 1) .. text:sub(s, e):gsub("[^\n]", " ") .. text:sub(e + 1)
-end
-
-local function mask_blocks(text, open_lit, close_lit)
+local function mask_blocks(text)
+  local spans = {}
   local from = 1
   while true do
-    local s = text:find(open_lit, from, true)
+    local s = text:find("<[%!?]", from)
     if not s then
       break
     end
-    local _, close_e = text:find(close_lit, s + #open_lit, true)
-    local e = close_e or #text
-    text = blank_span(text, s, e)
-    from = e + 1
+    local head4 = text:sub(s, s + 3)
+    local close_lit, body_start
+    if head4 == "<!--" then
+      close_lit, body_start = "-->", s + 4
+    elseif text:sub(s, s + 8) == "<![CDATA[" then
+      close_lit, body_start = "]]>", s + 9
+    elseif text:sub(s, s + 1) == "<?" then
+      close_lit, body_start = "?>", s + 2
+    else
+      from = s + 2
+    end
+    if close_lit then
+      local _, close_e = text:find(close_lit, body_start, true)
+      local e = close_e or #text
+      spans[#spans + 1] = { s, e }
+      from = e + 1
+    end
   end
-  return text
+
+  if #spans == 0 then
+    return text
+  end
+  local out, pos = {}, 1
+  for _, sp in ipairs(spans) do
+    out[#out + 1] = text:sub(pos, sp[1] - 1)
+    out[#out + 1] = text:sub(sp[1], sp[2]):gsub("[^\n]", " ")
+    pos = sp[2] + 1
+  end
+  out[#out + 1] = text:sub(pos)
+  return table.concat(out)
 end
 
 local function find_tag_end(text, from_idx)
@@ -79,9 +100,7 @@ function M.scan(bufnr)
   local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
   local offsets = build_offsets(lines)
   local text = table.concat(lines, "\n")
-  text = mask_blocks(text, "<!--", "-->")
-  text = mask_blocks(text, "<![CDATA[", "]]>")
-  text = mask_blocks(text, "<?", "?>")
+  text = mask_blocks(text)
 
   local tokens = {}
   local init = 1
