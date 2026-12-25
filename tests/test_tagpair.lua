@@ -238,9 +238,76 @@ test("cursor: 同行相邻标签 <a>hi</a> 改闭标签后光标保持在名字�
   eq("r", ch, "cursor col=" .. pos[2])
 end)
 
+test("expand: <a>|</a> 回车展开三行、光标在中间缩进处且一次 u 撤销", function()
+  local mod = require("tagpair")
+  mod.setup({ expand_cr = true })
+  local b = make_buf({ "<a></a>" })
+  vim.bo[b].shiftwidth = 4
+  vim.bo[b].expandtab = true
+  break_undo()
+  vim.api.nvim_win_set_cursor(0, { 1, 3 })
+  type_keys("i<CR><Esc>")
+  eq({ "<a>", "    ", "</a>" }, vim.api.nvim_buf_get_lines(b, 0, -1, false))
+  break_undo()
+  vim.cmd("normal! u")
+  eq({ "<a></a>" }, vim.api.nvim_buf_get_lines(b, 0, -1, false))
+end)
+
+test("expand: 中间行输入文本后落在缩进之后", function()
+  make_buf({ "<root>", "  <a></a>", "</root>" })
+  vim.bo.shiftwidth = 2
+  vim.bo.expandtab = true
+  vim.api.nvim_win_set_cursor(0, { 2, 5 })
+  type_keys("i<CR>hi<Esc>")
+  eq({ "<root>", "  <a>", "    hi", "  </a>", "</root>" }, vim.api.nvim_buf_get_lines(0, 0, -1, false))
+end)
+
+test("expand: 嵌套时展开光标所在的内层标签，属性内 > 不影响判定", function()
+  local expand = require("tagpair.expand")
+  make_buf({ '<root><a title="1>0"><b></b></a></root>' })
+  vim.bo.shiftwidth = 4
+  vim.bo.expandtab = true
+  local line = vim.api.nvim_get_current_line()
+  local s = assert(line:find("<b>", 1, true))
+  vim.api.nvim_win_set_cursor(0, { 1, s + 2 })
+  truthy(expand.expand_at(0))
+  eq({
+    '<root><a title="1>0"><b>',
+    "    ",
+    '</b></a></root>',
+  }, vim.api.nvim_buf_get_lines(0, 0, -1, false))
+end)
+
+test("expand: 非空白间隙或标签名/属性内不触发展开并走普通回车", function()
+  local expand = require("tagpair.expand")
+  make_buf({ "<a>hel</a>" })
+  vim.bo.shiftwidth = 4
+  vim.bo.expandtab = true
+  vim.bo.indentexpr = ""
+  vim.api.nvim_win_set_cursor(0, { 1, 5 })
+  truthy(not expand.expand_at(0))
+
+  vim.api.nvim_win_set_cursor(0, { 1, 1 })
+  truthy(not expand.expand_at(0))
+
+  vim.api.nvim_win_set_cursor(0, { 1, 5 })
+  type_keys("i<CR><Esc>")
+  eq({ "<a>he", "l</a>" }, vim.api.nvim_buf_get_lines(0, 0, -1, false))
+end)
+
+test("expand: expand_cr=false 不绑定 buffer 局部 <CR>", function()
+  local mod = require("tagpair")
+  mod.setup({ expand_cr = false })
+  make_buf({ "<a></a>" })
+  for _, m in ipairs(vim.api.nvim_buf_get_keymap(0, "i")) do
+    if m.lhs == "<CR>" then error("buffer <CR> should not be mapped when expand_cr=false") end
+  end
+  mod.setup({ expand_cr = true })
+end)
+
 test("opts: keymap=false 不绑定 grn，auto_sync=false 不自动同步（放最后）", function()
   local mod = require("tagpair")
-  mod.setup({ keymap = false, auto_sync = false })
+  mod.setup({ keymap = false, auto_sync = false, expand_cr = false })
   make_buf({ "<div>x</div>" })
   local maps = vim.api.nvim_buf_get_keymap(0, "n")
   for _, m in ipairs(maps) do

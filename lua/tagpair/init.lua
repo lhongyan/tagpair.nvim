@@ -1,5 +1,6 @@
 local lexer = require("tagpair.lexer")
 local sync = require("tagpair.sync")
+local expand = require("tagpair.expand")
 
 local M = {}
 
@@ -7,12 +8,14 @@ local defaults = {
   filetypes = { "xml" },
   keymap = "grn",
   auto_sync = true,
+  expand_cr = true,
 }
 
 M.opts = vim.deepcopy(defaults)
 
 local attached_groups = {}
 local attached_keys = {}
+local attached_cr = {}
 
 local function clear_attached(bufnr)
   local gid = attached_groups[bufnr]
@@ -24,6 +27,10 @@ local function clear_attached(bufnr)
   if lhs then
     pcall(vim.keymap.del, "n", lhs, { buffer = bufnr })
     attached_keys[bufnr] = nil
+  end
+  if attached_cr[bufnr] then
+    pcall(vim.keymap.del, "i", "<CR>", { buffer = bufnr })
+    attached_cr[bufnr] = nil
   end
 end
 
@@ -127,12 +134,30 @@ function M.attach(bufnr)
     attached_keys[bufnr] = M.opts.keymap
   end
 
+  if M.opts.expand_cr then
+    vim.keymap.set("i", "<CR>", function()
+      if expand.expand_at(bufnr) then
+        return
+      end
+      local keys
+      if package.loaded["mini.pairs"] then
+        local ok, res = pcall(require("mini.pairs").cr)
+        if ok and type(res) == "string" then
+          keys = res
+        end
+      end
+      vim.api.nvim_feedkeys(keys or vim.keycode("<CR>"), "in", false)
+    end, { buffer = bufnr, silent = true, desc = "tagpair: Expand tag pair on Enter" })
+    attached_cr[bufnr] = true
+  end
+
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = gid,
     buffer = bufnr,
     callback = function()
       attached_groups[bufnr] = nil
       attached_keys[bufnr] = nil
+      attached_cr[bufnr] = nil
     end,
   })
 end
